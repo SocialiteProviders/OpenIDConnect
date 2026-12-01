@@ -16,6 +16,7 @@ use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
+use Laravel\Socialite\Two\InvalidStateException;
 use SocialiteProviders\Manager\Config;
 use SocialiteProviders\Manager\Contracts\ConfigInterface;
 use SocialiteProviders\Manager\OAuth2\AbstractProvider;
@@ -429,21 +430,21 @@ class Provider extends AbstractProvider
 
         if ($this->request->filled('error')) {
             $description = $this->request->input('error_description') ?: $this->request->input('error');
-            throw new InvalidArgumentException('Callback: IdP returned error - '.$description, 401);
+            throw new InvalidStateException('Callback: IdP returned error - '.$description, 401);
         }
 
         if ($this->hasInvalidState()) {
-            throw new InvalidArgumentException('Callback: invalid state.', 401);
+            throw new InvalidStateException('Callback: invalid state.', 401);
         }
 
         if (! $this->request->filled('code')) {
-            throw new InvalidArgumentException('Callback: missing authorization code.', 401);
+            throw new InvalidStateException('Callback: missing authorization code.', 401);
         }
 
         $tokenResponse = $this->getAccessTokenResponse($this->request->input('code'));
 
         if (! is_array($tokenResponse)) {
-            throw new InvalidArgumentException('Token endpoint: malformed response.', 401);
+            throw new InvalidStateException('Token endpoint: malformed response.', 401);
         }
 
         $this->credentialsResponseBody = $tokenResponse;
@@ -451,13 +452,13 @@ class Provider extends AbstractProvider
         // Some IdPs answer 200 with an error body, which Guzzle won't raise.
         if (Arr::has($tokenResponse, 'error')) {
             $description = Arr::get($tokenResponse, 'error_description') ?: Arr::get($tokenResponse, 'error');
-            throw new InvalidArgumentException('Token endpoint: returned error - '.$description, 401);
+            throw new InvalidStateException('Token endpoint: returned error - '.$description, 401);
         }
 
         $idToken = Arr::get($tokenResponse, 'id_token');
 
         if (! is_string($idToken) || $idToken === '') {
-            throw new InvalidArgumentException('Token endpoint: response contained no id_token.', 401);
+            throw new InvalidStateException('Token endpoint: response contained no id_token.', 401);
         }
 
         $accessToken = Arr::get($tokenResponse, 'access_token');
@@ -466,7 +467,7 @@ class Provider extends AbstractProvider
 
         // sub is the only claim the OP must return (OIDC Core 2).
         if (empty($claims['sub'])) {
-            throw new InvalidArgumentException('JWT: Missing required sub claim.', 401);
+            throw new InvalidStateException('JWT: Missing required sub claim.', 401);
         }
 
         if ($this->hasEmptyEmail($claims) && is_string($accessToken) && $accessToken !== '') {
@@ -474,7 +475,7 @@ class Provider extends AbstractProvider
         }
 
         if ($this->requiresEmail() && $this->hasEmptyEmail($claims)) {
-            throw new InvalidArgumentException('JWT: User has no email.', 401);
+            throw new InvalidStateException('JWT: User has no email.', 401);
         }
 
         $this->user = $this->mapUserToObject($claims);
@@ -508,7 +509,7 @@ class Provider extends AbstractProvider
             $payload = json_decode($this->base64UrlDecode($payloadSegment));
 
             if (! $payload instanceof stdClass) {
-                throw new InvalidArgumentException('JWT: Failed to parse.', 401);
+                throw new InvalidStateException('JWT: Failed to parse.', 401);
             }
         }
 
@@ -532,7 +533,7 @@ class Provider extends AbstractProvider
         $allowed = $this->getAllowedSigningAlgorithms();
 
         if ($alg === null || ! in_array($alg, $allowed, true)) {
-            throw new InvalidArgumentException(
+            throw new InvalidStateException(
                 'JWT: Disallowed signing algorithm ['.($alg ?? 'missing').']; expected one of ['.implode(', ', $allowed).'].',
                 401
             );
@@ -547,14 +548,14 @@ class Provider extends AbstractProvider
 
             if ($publicKey) {
                 if ($this->isHmacAlgorithm($alg) && $this->isAsymmetricKey($publicKey)) {
-                    throw new InvalidArgumentException('HMAC algorithms cannot be used with an asymmetric public key.');
+                    throw new InvalidStateException('HMAC algorithms cannot be used with an asymmetric public key.');
                 }
 
                 $decoded = JWT::decode($jwt, new Key($publicKey, $alg));
             } else {
                 // A JWKS distributes public keys; an HMAC secret never is.
                 if ($this->isHmacAlgorithm($alg)) {
-                    throw new InvalidArgumentException('HMAC algorithms cannot be verified against a JWKS.');
+                    throw new InvalidStateException('HMAC algorithms cannot be verified against a JWKS.');
                 }
 
                 $kid = $this->decodeJwtHeader($jwt)->kid ?? null;
@@ -570,7 +571,7 @@ class Provider extends AbstractProvider
 
             return json_decode(json_encode($decoded));
         } catch (Exception $e) {
-            throw new InvalidArgumentException('JWT: Verification failed - '.$e->getMessage(), 401);
+            throw new InvalidStateException('JWT: Verification failed - '.$e->getMessage(), 401);
         } finally {
             JWT::$leeway = $previousLeeway;
         }
@@ -589,7 +590,7 @@ class Provider extends AbstractProvider
         }
 
         if ($decoded === null) {
-            throw new InvalidArgumentException('no key in the JWKS verifies this token.');
+            throw new InvalidStateException('no key in the JWKS verifies this token.');
         }
 
         return $decoded;
@@ -671,7 +672,7 @@ class Provider extends AbstractProvider
         $header = json_decode($this->base64UrlDecode($headerSegment));
 
         if (! $header instanceof stdClass) {
-            throw new InvalidArgumentException('JWT: Failed to parse header.', 401);
+            throw new InvalidStateException('JWT: Failed to parse header.', 401);
         }
 
         return $header;
@@ -688,7 +689,7 @@ class Provider extends AbstractProvider
         $segments = explode('.', $jwt);
 
         if (count($segments) !== 3) {
-            throw new InvalidArgumentException('JWT: Malformed token, expected three segments.', 401);
+            throw new InvalidStateException('JWT: Malformed token, expected three segments.', 401);
         }
 
         return $segments;
@@ -697,7 +698,7 @@ class Provider extends AbstractProvider
     protected function validateIdTokenClaims($payload, ?string $alg, ?string $accessToken): void
     {
         if ($this->isInvalidNonce($payload->nonce ?? null)) {
-            throw new InvalidArgumentException('JWT: Contains an invalid nonce.', 401);
+            throw new InvalidStateException('JWT: Contains an invalid nonce.', 401);
         }
 
         $this->validateIssuerClaim($payload, 'JWT');
@@ -705,18 +706,18 @@ class Provider extends AbstractProvider
         $aud = $payload->aud ?? null;
         $audList = is_array($aud) ? $aud : [$aud];
         if (! in_array($this->clientId, $audList, true)) {
-            throw new InvalidArgumentException('JWT: Invalid audience.', 401);
+            throw new InvalidStateException('JWT: Invalid audience.', 401);
         }
 
         // OIDC Core 3.1.3.7 step 4.
         if (is_array($aud) && count($aud) > 1 && ! isset($payload->azp)) {
-            throw new InvalidArgumentException('JWT: Multiple audiences require an azp claim.', 401);
+            throw new InvalidStateException('JWT: Multiple audiences require an azp claim.', 401);
         }
 
         // Step 5, unconditionally: a token naming us as audience but
         // authorized to a different party is not ours to accept.
         if (isset($payload->azp) && $payload->azp !== $this->clientId) {
-            throw new InvalidArgumentException('JWT: Invalid authorized party (azp).', 401);
+            throw new InvalidStateException('JWT: Invalid authorized party (azp).', 401);
         }
 
         if ($accessToken !== null && isset($payload->at_hash) && $alg) {
@@ -746,7 +747,7 @@ class Provider extends AbstractProvider
             : (bool) $validator($expectedIssuer, $payload);
 
         if (! $valid) {
-            throw new InvalidArgumentException($context.': Invalid issuer.', 401);
+            throw new InvalidStateException($context.': Invalid issuer.', 401);
         }
     }
 
@@ -799,23 +800,23 @@ class Provider extends AbstractProvider
         $leeway = (int) ($this->getConfig('clock_skew') ?? 0);
 
         if (! isset($payload->exp) || ! is_numeric($payload->exp)) {
-            throw new InvalidArgumentException('JWT: Missing required exp claim.', 401);
+            throw new InvalidStateException('JWT: Missing required exp claim.', 401);
         }
 
         if ($now - $leeway >= (int) $payload->exp) {
-            throw new InvalidArgumentException('JWT: Token has expired.', 401);
+            throw new InvalidStateException('JWT: Token has expired.', 401);
         }
 
         if ($requireIat && (! isset($payload->iat) || ! is_numeric($payload->iat))) {
-            throw new InvalidArgumentException('JWT: Missing required iat claim.', 401);
+            throw new InvalidStateException('JWT: Missing required iat claim.', 401);
         }
 
         if (isset($payload->nbf) && $now + $leeway < (int) $payload->nbf) {
-            throw new InvalidArgumentException('JWT: Token not yet valid.', 401);
+            throw new InvalidStateException('JWT: Token not yet valid.', 401);
         }
 
         if (isset($payload->iat) && $now + $leeway < (int) $payload->iat) {
-            throw new InvalidArgumentException('JWT: Token issued in the future.', 401);
+            throw new InvalidStateException('JWT: Token issued in the future.', 401);
         }
     }
 
@@ -834,14 +835,14 @@ class Provider extends AbstractProvider
         ];
 
         if (! isset($map[$alg])) {
-            throw new InvalidArgumentException('JWT: Cannot validate at_hash for algorithm ['.$alg.'].', 401);
+            throw new InvalidStateException('JWT: Cannot validate at_hash for algorithm ['.$alg.'].', 401);
         }
 
         $digest = hash($map[$alg], $accessToken, true);
         $expected = $this->base64UrlEncode(substr($digest, 0, intdiv(strlen($digest), 2)));
 
         if (! hash_equals($expected, $atHash)) {
-            throw new InvalidArgumentException('JWT: at_hash mismatch.', 401);
+            throw new InvalidStateException('JWT: at_hash mismatch.', 401);
         }
     }
 
@@ -857,7 +858,7 @@ class Provider extends AbstractProvider
         );
 
         if ($decoded === false) {
-            throw new InvalidArgumentException('JWT: Malformed base64url segment.', 401);
+            throw new InvalidStateException('JWT: Malformed base64url segment.', 401);
         }
 
         return $decoded;
@@ -889,7 +890,7 @@ class Provider extends AbstractProvider
         }
 
         if (($userInfo['sub'] ?? null) !== $claims['sub']) {
-            throw new InvalidArgumentException('UserInfo: sub does not match the id_token.', 401);
+            throw new InvalidStateException('UserInfo: sub does not match the id_token.', 401);
         }
 
         return array_merge($claims, array_filter($userInfo, static fn ($value) => $value !== null));
@@ -977,7 +978,7 @@ class Provider extends AbstractProvider
         try {
             return json_decode((string) $response->getBody(), true, 512, JSON_THROW_ON_ERROR);
         } catch (Exception $e) {
-            throw new InvalidArgumentException('Token endpoint returned a non-JSON response: '.$e->getMessage());
+            throw new InvalidStateException('Token endpoint returned a non-JSON response: '.$e->getMessage());
         }
     }
 
@@ -1139,27 +1140,27 @@ class Provider extends AbstractProvider
         $aud = $payload->aud ?? null;
         $audList = is_array($aud) ? $aud : [$aud];
         if (! in_array($this->clientId, $audList, true)) {
-            throw new InvalidArgumentException('Logout token: invalid audience.', 401);
+            throw new InvalidStateException('Logout token: invalid audience.', 401);
         }
 
         $this->validateTimeClaims($payload, requireIat: true);
 
         if (empty($payload->jti ?? null)) {
-            throw new InvalidArgumentException('Logout token: missing jti.', 401);
+            throw new InvalidStateException('Logout token: missing jti.', 401);
         }
 
         // A nonce marks an id_token; refusing it prevents token confusion.
         if (isset($payload->nonce)) {
-            throw new InvalidArgumentException('Logout token: must not contain a nonce.', 401);
+            throw new InvalidStateException('Logout token: must not contain a nonce.', 401);
         }
 
         $events = (array) ($payload->events ?? []);
         if (! array_key_exists(self::BACKCHANNEL_LOGOUT_EVENT, $events)) {
-            throw new InvalidArgumentException('Logout token: missing backchannel-logout event.', 401);
+            throw new InvalidStateException('Logout token: missing backchannel-logout event.', 401);
         }
 
         if (empty($payload->sub ?? null) && empty($payload->sid ?? null)) {
-            throw new InvalidArgumentException('Logout token: must contain sub and/or sid.', 401);
+            throw new InvalidStateException('Logout token: must contain sub and/or sid.', 401);
         }
 
         // Claimed last, once the token is known genuine, so a forged token
@@ -1182,7 +1183,7 @@ class Provider extends AbstractProvider
         // Cache::add writes only when absent, atomically; has()/put() would
         // let two deliveries of the same token race past each other.
         if (! Cache::add($key, true, $ttl)) {
-            throw new InvalidArgumentException('Logout token: already used.', 401);
+            throw new InvalidStateException('Logout token: already used.', 401);
         }
     }
 
