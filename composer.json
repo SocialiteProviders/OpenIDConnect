@@ -28,6 +28,7 @@
         "firebase/php-jwt": "^7.0",
         "illuminate/http": "^11.0 | ^12.0 | ^13.0",
         "illuminate/support": "^11.0 | ^12.0 | ^13.0",
+        "laravel/socialite": "*",
         "socialiteproviders/manager": "^4.4"
     },
     "autoload": {
